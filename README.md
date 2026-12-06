@@ -9,7 +9,7 @@
   <img alt="Database" src="https://img.shields.io/badge/Database-PostgreSQL-4169E1?logo=postgresql&logoColor=white">
   <img alt="Cache" src="https://img.shields.io/badge/Cache-Redis-DC382D?logo=redis&logoColor=white">
   <img alt="AI" src="https://img.shields.io/badge/AI-Gemini%202.5%20Flash-8E75B2?logo=google&logoColor=white">
-  <img alt="Deployment" src="https://img.shields.io/badge/Deploy-Railway-0B0D0E?logo=railway&logoColor=white">
+  <img alt="Deployment" src="https://img.shields.io/badge/Deploy-Render-000000?logo=render&logoColor=white">
   <img alt="License" src="https://img.shields.io/badge/License-MIT-blue">
 </p>
 
@@ -59,8 +59,8 @@ Conversations are persisted in PostgreSQL, and repository reads are cached in Re
 GitHub API traffic. GitHub remains the source of truth; Redis is strictly an optimization layer
 that the system can operate without.
 
-The backend is deployed on Railway, with PostgreSQL hosted on Supabase and Redis on Upstash. The
-Flutter client connects to this production backend.
+The backend is configured for Render, with PostgreSQL hosted on Supabase and Redis on Upstash.
+The Flutter client reads the backend URL from its bundled configuration.
 
 ---
 
@@ -70,9 +70,8 @@ A preview build of the Android app is available for testing:
 
 **[Download Rippo APK](https://drive.google.com/file/d/1TJXBbmeMLHALiqmQ6an6Bt6xljaEBAAM/view?usp=sharing)**
 
-This is a preview/testing build intended for collecting early feedback. It connects to the
-production backend deployed on Railway. The frontend is a temporary showcase UI, so some rough
-edges are expected and behavior may change between builds.
+This preview build targets the retired Railway service. A new APK with the Render URL is
+required after deployment. The frontend is a temporary showcase UI for collecting early feedback.
 
 ---
 
@@ -133,7 +132,7 @@ edges are expected and behavior may change between builds.
 
 | Technology | Purpose |
 | --- | --- |
-| Railway | Backend hosting |
+| Render | Docker web service |
 | Supabase | Managed PostgreSQL |
 | Upstash | Managed Redis |
 
@@ -434,6 +433,47 @@ If Redis is not reachable, the backend continues to serve requests directly from
 Obtain an API key from Google AI Studio and set it as `GEMINI_API_KEY`. The model and generation
 parameters are configured in `application.yaml`.
 
+### Deploy the backend on Render
+
+Create a Blueprint from the repository's `render.yaml` on `main`, or use these Web Service
+settings in the Render dashboard. The Docker paths are relative to the service root.
+
+| Setting | Value |
+| --- | --- |
+| Service type / language / instance | Web Service / Docker / Free |
+| Root Directory | `backend` |
+| Dockerfile Path / Docker Build Context Directory | `./Dockerfile` / `.` |
+| Docker Command | Leave blank to use the image entrypoint. |
+| Health Check Path | Leave blank for Render's default TCP probe. |
+| Port | Render supplies `PORT`. The local default is `8080`. |
+
+Enter the three Supabase settings, both GitHub OAuth settings, and the Gemini key from
+[Environment Variables](#environment-variables) in Render. For Upstash, also set
+`REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD`, and `REDIS_SSL_ENABLED=true`. Use the
+Redis endpoint and port from Upstash. Flyway and Hibernate require a reachable PostgreSQL
+database during startup.
+
+The Blueprint sets `JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=50` so Java 17 sizes the heap
+against the container limit and leaves room for threads, class metadata, and native buffers.
+It sets `SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE=4` and
+`SPRING_DATASOURCE_HIKARI_MINIMUMIDLE=1` to limit database connections and keep one warm
+when idle. Use the same three settings for a manual service. The free service sleeps after
+15 minutes of inactivity. Allow for a cold start and a fresh sign-in if the server session expires.
+
+To build and run the image locally from the repository root with the same memory and pool settings:
+
+```bash
+docker build -t rippo-backend ./backend
+docker run --rm --name rippo-backend --memory=512m -p 127.0.0.1:10000:10000 --env-file backend/.env -e PORT=10000 -e JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=50 -e SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE=4 -e SPRING_DATASOURCE_HIKARI_MINIMUMIDLE=1 rippo-backend
+```
+
+After Render assigns the public hostname, configure the GitHub OAuth App's **Homepage URL** as
+`https://<render-host>` and its **Authorization callback URL** as
+`https://<render-host>/login/oauth2/code/github`. Set `API_BASE_URL=https://<render-host>` in
+`frontend/.env` (the checked-in default is for the Android emulator). Run
+`flutter build apk --release` from `frontend/`, install the new APK, and sign in. Login starts at
+`/oauth2/authorization/github` and returns to the app via `rippo://auth/success`.
+
 ---
 
 ## Environment Variables
@@ -443,10 +483,9 @@ in the values.
 
 | Variable | Required | Description |
 | --- | --- | --- |
-| `SUPABASE_DB_URL` | Yes | JDBC connection string for PostgreSQL. |
-| `SUPABASE_DB_USERNAME` | Yes | Database username. |
-| `SUPABASE_DB_PASSWORD` | Yes | Database password. |
-| `DATABASE_URL` / `DATABASE_USERNAME` / `DATABASE_PASSWORD` | No | Fallback database settings. |
+| `SUPABASE_DB_URL` / `DATABASE_URL` | One on Render | PostgreSQL JDBC URL, including existing TLS and pooler options. The Supabase variable takes precedence. |
+| `SUPABASE_DB_USERNAME` / `DATABASE_USERNAME` | One on Render | Database username. The Supabase variable takes precedence. |
+| `SUPABASE_DB_PASSWORD` / `DATABASE_PASSWORD` | One on Render | Database password. The Supabase variable takes precedence. |
 | `GITHUB_CLIENT_ID` | Yes | GitHub OAuth app client ID. |
 | `GITHUB_CLIENT_SECRET` | Yes | GitHub OAuth app client secret. |
 | `GEMINI_API_KEY` | Yes | Gemini API key. |

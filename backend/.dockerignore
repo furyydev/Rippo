@@ -1,0 +1,10 @@
+# Keep the Java package tree traversable, and admit only build inputs at the root.
+**
+!src/main/java
+src/main/java/**/*.*
+!src/main/java/**/*.java
+!pom.xml
+!mvnw
+!.mvn/wrapper/maven-wrapper.properties
+!src/main/resources/application.yaml
+!src/main/resources/db/migration/*.sql
