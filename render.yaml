@@ -19,6 +19,20 @@ services:
         sync: false
       - key: GEMINI_API_KEY
         sync: false
+      - key: REDIS_HOST
+        sync: false
+      - key: REDIS_PASSWORD
+        sync: false
+      - key: REDIS_PORT
+        value: "6379"
+      - key: REDIS_SSL_ENABLED
+        value: "true"
+      - key: REDIS_CONNECT_TIMEOUT
+        value: "2s"
+      - key: REDIS_TIMEOUT
+        value: "2s"
+      - key: CACHE_DEFAULT_TTL
+        value: "30m"
       - key: JAVA_TOOL_OPTIONS
         value: "-XX:MaxRAMPercentage=50"
       - key: SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE
