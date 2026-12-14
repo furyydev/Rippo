@@ -1,136 +1,197 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
-
+import '../core/app_theme.dart';
 import '../core/external_browser.dart';
 import '../models/repo_model.dart';
 import '../services/api_service.dart';
-import '../widgets/repository_card.dart';
+import '../widgets/glass.dart';
+import '../widgets/repository_deck.dart';
+import 'ask_reppo_screen.dart';
 import 'repo_detail_screen.dart';
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key});
-
+  const HomeScreen({super.key, this.api});
+  final ApiService? api;
   @override
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  late Future<GitHubUserModel> userFuture;
-  late Future<List<RepoModel>> reposFuture;
+  late final api = widget.api ?? ApiService();
+  late Future<GitHubUserModel> user = api.fetchUser();
+  late Future<List<RepoModel>> repos = api.fetchRepos();
+  int index = 0;
 
-  @override
-  void initState() {
-    super.initState();
-    final apiService = ApiService();
-    userFuture = apiService.fetchUser();
-    reposFuture = apiService.fetchRepos();
-  }
-
-  void openRepository(RepoModel repository) {
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) => RepoDetailScreen(repository: repository),
-      ),
-    );
-  }
-
-  Future<void> viewGitHub(String profileUrl) async {
+  Future<void> openUrl(String url) async {
     try {
-      await ExternalBrowser.launch(profileUrl);
-    } catch (error) {
+      await ExternalBrowser.launch(url);
+    } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(SnackBar(content: Text('Could not open GitHub: $error')));
+      ).showSnackBar(const SnackBar(content: Text('Could not open GitHub.')));
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Rippo')),
-      body: CustomScrollView(
-        slivers: [
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 20, 16, 12),
-            sliver: SliverToBoxAdapter(
-              child: FutureBuilder<GitHubUserModel>(
-                future: userFuture,
-                builder: (context, snapshot) {
-                  final username = snapshot.data?.username;
-                  return Text(
-                    username == null || username.isEmpty
-                        ? 'Hi 👋'
-                        : 'Hi, $username 👋',
-                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                      fontWeight: FontWeight.bold,
-                    ),
-                  );
-                },
-              ),
-            ),
-          ),
-          FutureBuilder<List<RepoModel>>(
-            future: reposFuture,
-            builder: (context, snapshot) {
-              if (snapshot.connectionState == ConnectionState.waiting) {
-                return const SliverFillRemaining(
-                  child: Center(child: CircularProgressIndicator()),
-                );
-              }
-              if (snapshot.hasError) {
-                return SliverFillRemaining(
-                  child: Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Text(
-                        'Could not load repositories.\n${snapshot.error}',
-                        textAlign: TextAlign.center,
-                      ),
-                    ),
-                  ),
-                );
-              }
-
-              final repositories = snapshot.data ?? [];
-              if (repositories.isEmpty) {
-                return const SliverFillRemaining(
-                  child: Center(child: Text('No repositories found')),
-                );
-              }
-
-              return SliverPadding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
-                sliver: SliverList.builder(
-                  itemCount: repositories.length,
-                  itemBuilder: (context, index) {
-                    final repository = repositories[index];
-                    return RepositoryCard(
-                      repository: repository,
-                      onOpen: () => openRepository(repository),
-                    );
-                  },
+  Widget header(GitHubUserModel? account, RepoModel? active) => Row(
+    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+    children: [
+      GlassButton(
+        padding: EdgeInsets.zero,
+        tooltip: 'Open GitHub profile',
+        onPressed: account == null ? null : () => openUrl(account.profileUrl),
+        child: ClipOval(
+          child: account?.avatarUrl == null
+              ? const Icon(Icons.person_outline)
+              : Image.network(
+                  account!.avatarUrl!,
+                  width: 46,
+                  height: 46,
+                  cacheWidth: 120,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, _, _) => const Icon(Icons.person_outline),
                 ),
-              );
-            },
+        ),
+      ),
+      Flexible(
+        child: GlassButton(
+          onPressed: active == null ? null : () => openUrl(active.githubUrl),
+          child: const Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(child: Text('View GitHub', textAlign: TextAlign.center)),
+              SizedBox(width: 8),
+              Icon(Icons.north_east, size: 15),
+            ],
           ),
+        ),
+      ),
+    ],
+  );
+
+  Widget greeting(AsyncSnapshot<GitHubUserModel> profile) => Center(
+    child: SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Text('Hi,', style: RippoTheme.caption),
+          if (profile.hasData)
+            Text(
+              '@${profile.requireData.username}',
+              textAlign: TextAlign.center,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: RippoTheme.title,
+            ),
+          if (profile.hasError)
+            TextButton(
+              onPressed: () => setState(() => user = api.fetchUser()),
+              child: const Text('Retry profile'),
+            ),
         ],
       ),
-      bottomNavigationBar: SafeArea(
-        minimum: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-        child: FutureBuilder<GitHubUserModel>(
-          future: userFuture,
-          builder: (context, snapshot) {
-            return OutlinedButton.icon(
-              onPressed: snapshot.hasData
-                  ? () => viewGitHub(snapshot.data!.profileUrl)
-                  : null,
-              icon: const Icon(Icons.open_in_new),
-              label: const Text('View GitHub'),
-            );
-          },
+    ),
+  );
+
+  Widget deck(AsyncSnapshot<List<RepoModel>> snapshot) {
+    if (snapshot.connectionState == ConnectionState.waiting) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (snapshot.hasError) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('Could not load repositories.'),
+            const SizedBox(height: 12),
+            GlassButton(
+              onPressed: () => setState(() {
+                index = 0;
+                repos = api.fetchRepos();
+              }),
+              child: const Text('Try again'),
+            ),
+          ],
         ),
+      );
+    }
+    final items = snapshot.requireData;
+    if (items.isEmpty) {
+      return const Center(
+        child: Text('No repositories found', style: RippoTheme.caption),
+      );
+    }
+    return RepositoryDeck(
+      repositories: items,
+      index: index,
+      onChange: (next) => setState(() => index = next),
+      onAnalyze: (repo) => Navigator.push(
+        context,
+        glassRoute(context, AskReppoScreen(repository: repo, api: api)),
+      ),
+      onBrowse: (repo) => Navigator.push(
+        context,
+        glassRoute(context, RepoDetailScreen(repository: repo)),
       ),
     );
   }
+
+  Widget discovery(
+    AsyncSnapshot<List<RepoModel>> snapshot,
+    AsyncSnapshot<GitHubUserModel> profile,
+  ) {
+    final items = snapshot.data;
+    final active = items == null || items.isEmpty ? null : items[index];
+    return LayoutBuilder(
+      builder: (context, area) {
+        final textScale = MediaQuery.textScalerOf(context).scale(16) / 16;
+        final height = math.max(
+          area.maxHeight,
+          565 + 165 * (textScale - 1).clamp(0, 3),
+        );
+        return SingleChildScrollView(
+          child: SizedBox(
+            height: height.toDouble(),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 480),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 12, 24, 8),
+                  child: Column(
+                    children: [
+                      header(profile.data, active),
+                      Expanded(flex: 3, child: greeting(profile)),
+                      Expanded(
+                        flex: 7,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          child: deck(snapshot),
+                        ),
+                      ),
+                      const Spacer(),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    body: Atmosphere(
+      child: SafeArea(
+        child: FutureBuilder<List<RepoModel>>(
+          future: repos,
+          builder: (context, snapshot) => FutureBuilder<GitHubUserModel>(
+            future: user,
+            builder: (context, profile) => discovery(snapshot, profile),
+          ),
+        ),
+      ),
+    ),
+  );
 }

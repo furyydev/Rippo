@@ -1,190 +1,316 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
-
+import '../core/app_theme.dart';
 import '../models/chat_model.dart';
 import '../models/repo_model.dart';
 import '../services/api_service.dart';
+import '../widgets/chat_composer.dart';
+import '../widgets/energy_orb_placeholder.dart';
+import '../widgets/glass.dart';
+import '../widgets/question_selector.dart';
 
 class AskReppoScreen extends StatefulWidget {
+  const AskReppoScreen({super.key, required this.repository, this.api});
   final RepoModel repository;
-
-  const AskReppoScreen({super.key, required this.repository});
-
+  final ApiService? api;
   @override
   State<AskReppoScreen> createState() => _AskReppoScreenState();
 }
 
 class _AskReppoScreenState extends State<AskReppoScreen> {
-  final messageController = TextEditingController();
-  final scrollController = ScrollController();
+  final input = TextEditingController();
+  final focus = FocusNode();
+  final scroll = ScrollController();
   final messages = <ChatBubbleModel>[];
-  final apiService = ApiService();
+  late final api = widget.api ?? ApiService();
+  int? session;
+  bool sending = false;
+  bool hasError = false;
+  bool conversation = false;
 
-  int? chatSessionId;
-  bool isSending = false;
-
-  @override
-  void dispose() {
-    messageController.dispose();
-    scrollController.dispose();
-    super.dispose();
-  }
-
-  Future<void> sendMessage() async {
-    final message = messageController.text.trim();
-    if (message.isEmpty || isSending) return;
-
+  Future<void> send({bool retry = false}) async {
+    final prompt = retry
+        ? messages.lastWhere((m) => m.isUser).content
+        : input.text.trim();
+    if (prompt.isEmpty || sending) return;
     setState(() {
-      isSending = true;
-      messages.add(ChatBubbleModel(content: message, isUser: true));
+      if (retry) {
+        messages.removeLast();
+      } else {
+        messages.add(ChatBubbleModel(content: prompt, isUser: true));
+      }
+      hasError = false;
+      sending = true;
     });
-    messageController.clear();
-    FocusScope.of(context).unfocus();
-    scrollToLatest();
-
+    if (!retry) input.clear();
+    focus.unfocus();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (scroll.hasClients) scroll.jumpTo(scroll.position.maxScrollExtent);
+    });
     try {
-      chatSessionId ??= (await apiService.createChatSession(
-        widget.repository.owner,
-        widget.repository.name,
-      )).id;
-
-      final response = await apiService.sendChatMessage(
-        owner: widget.repository.owner,
-        repoName: widget.repository.name,
-        chatSessionId: chatSessionId!,
-        message: message,
+      final repo = widget.repository;
+      session ??= (await api.createChatSession(repo.owner, repo.name)).id;
+      if (!mounted) return;
+      final reply = await api.sendChatMessage(
+        owner: repo.owner,
+        repoName: repo.name,
+        chatSessionId: session!,
+        message: prompt,
       );
-
       if (!mounted) return;
       setState(() {
         messages.add(
-          ChatBubbleModel(
-            content: response.assistantMessage,
-            isUser: false,
-          ),
+          ChatBubbleModel(content: reply.assistantMessage, isUser: false),
         );
+        conversation = true;
+        sending = false;
       });
     } catch (error) {
       if (!mounted) return;
       setState(() {
         messages.add(
           ChatBubbleModel(
-            content: 'Could not get a response: $error',
+            content: 'Could not get a response.\n$error',
             isUser: false,
           ),
         );
+        conversation = true;
+        hasError = true;
+        sending = false;
       });
-    } finally {
-      if (mounted) {
-        setState(() => isSending = false);
-        scrollToLatest();
-      }
     }
   }
 
-  void scrollToLatest() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!scrollController.hasClients) return;
-      scrollController.animateTo(
-        scrollController.position.maxScrollExtent,
-        duration: const Duration(milliseconds: 250),
-        curve: Curves.easeOut,
-      );
-    });
-  }
-
-  Widget messageBubble(ChatBubbleModel message) {
-    final colors = Theme.of(context).colorScheme;
-    return Align(
-      alignment: message.isUser
-          ? Alignment.centerRight
-          : Alignment.centerLeft,
-      child: Container(
-        constraints: const BoxConstraints(maxWidth: 600),
-        margin: const EdgeInsets.only(bottom: 12),
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: message.isUser
-              ? colors.primaryContainer
-              : colors.surfaceContainerHighest,
-          borderRadius: BorderRadius.circular(16),
-        ),
-        child: message.isUser
-            ? Text(message.content)
-            : MarkdownBody(data: message.content, selectable: true),
-      ),
+  void selectQuestion(String question) {
+    input.value = TextEditingValue(
+      text: question,
+      selection: TextSelection.collapsed(offset: question.length),
     );
+    focus.requestFocus();
   }
 
   @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('Ask Rippo'),
-            Text(
-              '${widget.repository.owner}/${widget.repository.name}',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          ],
+  void dispose() {
+    input.dispose();
+    focus.dispose();
+    scroll.dispose();
+    super.dispose();
+  }
+
+  Widget intro(String repository) => LayoutBuilder(
+    builder: (context, area) {
+      final size = math.min(186.0, MediaQuery.sizeOf(context).width * .44);
+      return SingleChildScrollView(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: area.maxHeight),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              ValueListenableBuilder(
+                valueListenable: input,
+                builder: (_, value, _) => EnergyOrbPlaceholder(
+                  size: size,
+                  state: sending
+                      ? OrbState.processing
+                      : value.text.isEmpty
+                      ? OrbState.idle
+                      : OrbState.typing,
+                ),
+              ),
+              const SizedBox(height: 10),
+              AnimatedSwitcher(
+                duration: RippoTheme.timing(context, RippoTheme.shift),
+                child: sending
+                    ? Padding(
+                        key: const ValueKey('submitted'),
+                        padding: const EdgeInsets.all(16),
+                        child: SelectableText(
+                          messages.first.content,
+                          maxLines: 4,
+                          textAlign: TextAlign.center,
+                        ),
+                      )
+                    : Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            repository,
+                            textAlign: TextAlign.center,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: RippoTheme.caption,
+                          ),
+                          const SizedBox(height: 6),
+                          const Text('Ask Rippo.', style: RippoTheme.title),
+                          const SizedBox(height: 18),
+                          ListenableBuilder(
+                            listenable: Listenable.merge([input, focus]),
+                            builder: (_, _) => QuestionSelector(
+                              paused:
+                                  sending ||
+                                  input.text.isNotEmpty ||
+                                  focus.hasFocus,
+                              onSelect: selectQuestion,
+                            ),
+                          ),
+                        ],
+                      ),
+              ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+
+  Widget transcript() => TweenAnimationBuilder<double>(
+    tween: Tween(begin: 0, end: 1),
+    duration: RippoTheme.timing(context, RippoTheme.reveal),
+    curve: RippoTheme.ease,
+    builder: (context, t, child) => Opacity(
+      opacity: t,
+      child: Transform.translate(
+        offset: Offset(0, (1 - t) * 22),
+        child: Transform.scale(
+          scaleY: .92 + t * .08,
+          scaleX: .98 + t * .02,
+          alignment: Alignment.bottomCenter,
+          child: child,
         ),
       ),
-      body: SafeArea(
-        child: Column(
-          children: [
-            Expanded(
-              child: ListView(
-                controller: scrollController,
-                padding: const EdgeInsets.all(16),
+    ),
+    child: GlassSurface(
+      child: ListView.builder(
+        controller: scroll,
+        padding: const EdgeInsets.all(18),
+        itemCount: messages.length,
+        itemBuilder: (context, index) {
+          final item = messages[index];
+          if (item.isUser) {
+            return Align(
+              alignment: Alignment.centerRight,
+              child: Container(
+                margin: const EdgeInsets.only(left: 28, bottom: 16),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 9,
+                ),
+                decoration: BoxDecoration(
+                  color: RippoTheme.glass.withValues(alpha: .85),
+                  borderRadius: BorderRadius.circular(17),
+                ),
+                child: SelectableText(item.content),
+              ),
+            );
+          }
+          return TweenAnimationBuilder<double>(
+            key: ValueKey(index),
+            tween: Tween(begin: .0, end: 1),
+            duration: RippoTheme.timing(context, RippoTheme.shift),
+            builder: (_, t, child) => Opacity(opacity: t, child: child),
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  messageBubble(
-                    const ChatBubbleModel(
-                      content:
-                          "Hi! I'm Rippo. Ask me anything supported by this "
-                          "repository's README and our recent conversation.",
-                      isUser: false,
+                  MarkdownBody(
+                    data: item.content,
+                    selectable: true,
+                    styleSheet: MarkdownStyleSheet(
+                      p: const TextStyle(
+                        color: RippoTheme.ink,
+                        height: 1.5,
+                        fontSize: 15,
+                      ),
+                      code: const TextStyle(
+                        fontFamily: 'monospace',
+                        color: RippoTheme.ice,
+                        backgroundColor: RippoTheme.navy,
+                      ),
+                      codeblockDecoration: BoxDecoration(
+                        color: RippoTheme.navy,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
                     ),
                   ),
-                  ...messages.map(messageBubble),
-                  if (isSending)
-                    const Align(
-                      alignment: Alignment.centerLeft,
-                      child: Padding(
-                        padding: EdgeInsets.all(12),
-                        child: CircularProgressIndicator(),
-                      ),
+                  if (index == messages.length - 1 && hasError)
+                    TextButton(
+                      onPressed: () => send(retry: true),
+                      child: const Text('Try again'),
                     ),
                 ],
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: messageController,
-                      enabled: !isSending,
-                      textInputAction: TextInputAction.send,
-                      onSubmitted: (_) => sendMessage(),
-                      decoration: const InputDecoration(
-                        hintText: 'Ask about this repository',
-                        border: OutlineInputBorder(),
-                      ),
+          );
+        },
+      ),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final repository = '${widget.repository.owner}/${widget.repository.name}';
+    return Scaffold(
+      body: Atmosphere(
+        child: SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 640),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(18, 8, 18, 14),
+                child: Column(
+                  children: [
+                    Row(
+                      children: [
+                        GlassButton(
+                          tooltip: 'Back',
+                          padding: EdgeInsets.zero,
+                          onPressed: () => Navigator.maybePop(context),
+                          child: const Icon(Icons.arrow_back_rounded, size: 20),
+                        ),
+                        if (conversation) ...[
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              repository,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: RippoTheme.caption,
+                            ),
+                          ),
+                          ValueListenableBuilder(
+                            valueListenable: input,
+                            builder: (_, value, _) => EnergyOrbPlaceholder(
+                              size: 46,
+                              state: sending
+                                  ? OrbState.processing
+                                  : value.text.isNotEmpty
+                                  ? OrbState.typing
+                                  : hasError
+                                  ? OrbState.error
+                                  : OrbState.responseReady,
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  IconButton.filled(
-                    onPressed: isSending ? null : sendMessage,
-                    tooltip: 'Send',
-                    icon: const Icon(Icons.send),
-                  ),
-                ],
+                    const SizedBox(height: 12),
+                    Expanded(
+                      child: conversation ? transcript() : intro(repository),
+                    ),
+                    const SizedBox(height: 14),
+                    ChatComposer(
+                      controller: input,
+                      focus: focus,
+                      sending: sending,
+                      onSend: send,
+                    ),
+                  ],
+                ),
               ),
             ),
-          ],
+          ),
         ),
       ),
     );

@@ -1,5 +1,3 @@
-import 'dart:io' show Platform;
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
@@ -15,7 +13,7 @@ class ExternalBrowser {
       '${AppConfig.apiBaseUrl}/oauth2/authorization/github';
 
   static Future<void> launch(String url) async {
-    if (!kIsWeb && Platform.isAndroid) {
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
       await _channel.invokeMethod<void>('launch', {'url': url});
       return;
     }
@@ -25,7 +23,7 @@ class ExternalBrowser {
   }
 
   static Future<String?> getInitialAuthUri() async {
-    if (!kIsWeb && Platform.isAndroid) {
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
       return _channel.invokeMethod<String>('getInitialAuthUri');
     }
 

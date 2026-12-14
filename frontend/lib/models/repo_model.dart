@@ -3,12 +3,21 @@ class RepoModel {
   final String name;
   final String? description;
   final bool isPrivate;
+  final String? language;
+  final int? stars;
+  final String? htmlUrl;
+
+  String get githubUrl =>
+      htmlUrl ?? Uri.https('github.com', '/$owner/$name').toString();
 
   RepoModel({
     required this.owner,
     required this.name,
     required this.description,
     required this.isPrivate,
+    this.language,
+    this.stars,
+    this.htmlUrl,
   });
 
   factory RepoModel.fromJson(Map<String, dynamic> json) {
@@ -17,6 +26,9 @@ class RepoModel {
       name: json['name'] ?? '',
       description: json['description'],
       isPrivate: json['private'] ?? false,
+      language: json['language'] as String?,
+      stars: json['stargazers_count'] as int?,
+      htmlUrl: json['html_url'] as String?,
     );
   }
 }
@@ -24,13 +36,19 @@ class RepoModel {
 class GitHubUserModel {
   final String username;
   final String profileUrl;
+  final String? avatarUrl;
 
-  GitHubUserModel({required this.username, required this.profileUrl});
+  GitHubUserModel({
+    required this.username,
+    required this.profileUrl,
+    this.avatarUrl,
+  });
 
   factory GitHubUserModel.fromJson(Map<String, dynamic> json) {
     final username = json['login'] as String? ?? '';
     return GitHubUserModel(
       username: username,
+      avatarUrl: json['avatar_url'] as String?,
       profileUrl: json['html_url'] as String? ?? 'https://github.com/$username',
     );
   }
